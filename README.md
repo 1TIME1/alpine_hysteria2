@@ -91,7 +91,7 @@ hysteria2://<password>@<server_address>:<port>/?sni=<sni>&alpn=h3&insecure=<inse
 - **密码**：随机生成的 UUID（如果未输入）
 - **伪装访问的目标 URL**：`https://www.bing.com`
 - **伪装域名（自签名证书）**：`www.bing.com`
-- **ACME 邮箱**：选择 ACME HTTP 验证时必填，请填写真实邮箱（用于证书申请通知）
+- **ACME 邮箱**：随机生成的邮箱（如 `xxxxxxxx@gmail.com`，如果选择 ACME HTTP 验证；也可自行填写，回车使用默认随机邮箱）
 
 配置文件位于 `/etc/hysteria/config.yaml`，您可以手动编辑以进行高级配置。
 
