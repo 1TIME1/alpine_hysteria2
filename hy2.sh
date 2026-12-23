@@ -94,7 +94,7 @@ fi
 # --- 用户输入 ---
 DEFAULT_MASQUERADE_URL="https://www.bing.com" # 默认伪装网址
 DEFAULT_PORT="34567"
-DEFAULT_ACME_EMAIL="" # 不使用默认邮箱，ACME 模式必须由用户填写真实邮箱
+DEFAULT_ACME_EMAIL="$(generate_random_lowercase_string)@gmail.com" # 默认ACME邮箱（随机生成）
 
 echo "" >&2
 echo -e "${YELLOW}请选择 TLS 验证方式:${NC}" >&2
@@ -167,8 +167,8 @@ case $TLS_TYPE in
         echo -e "${YELLOW}--- ACME HTTP 验证模式 ---${NC}" >&2
         read -p "请输入您的域名 (例如: example.com): " DOMAIN
         if [ -z "$DOMAIN" ]; then echo -e "${RED}域名不能为空！${NC}" >&2; exit 1; fi
-        read -p "请输入用于 ACME 证书申请的邮箱 (必填): " INPUT_ACME_EMAIL
-        ACME_EMAIL="$INPUT_ACME_EMAIL" # 必须由用户填写，为空将在下方报错退出
+        read -p "请输入用于 ACME 证书申请的邮箱 (回车默认 $DEFAULT_ACME_EMAIL): " INPUT_ACME_EMAIL
+        ACME_EMAIL=${INPUT_ACME_EMAIL:-$DEFAULT_ACME_EMAIL} # 用户填写则用用户的，回车则使用默认随机邮箱
         if [ -z "$ACME_EMAIL" ]; then echo -e "${RED}邮箱不能为空！${NC}" >&2; exit 1; fi # 再次检查，防止默认值生成失败
         SNI=$DOMAIN # ACME模式下，SNI与域名相同
 
