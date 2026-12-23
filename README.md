@@ -2,6 +2,13 @@
 
 这是一个用于在 Alpine Linux 系统上自动安装和配置 Hysteria 2 的 Bash 脚本。
 
+## 系统要求
+
+- Alpine Linux（使用 OpenRC init 系统）
+- 以 root 用户运行
+- 服务器防火墙 / 云安全组需放行所选 Hysteria 端口的 UDP 入站流量（默认 `34567/udp`）
+- 如选择 ACME HTTP 验证模式：域名需正确解析到本机 IP，且 80 端口可用（未被其他服务占用）
+
 ## 一键安装
 
 使用下面的命令一键安装并启动 Hysteria 2：
@@ -84,7 +91,7 @@ hysteria2://<password>@<server_address>:<port>/?sni=<sni>&alpn=h3&insecure=<inse
 - **密码**：随机生成的 UUID（如果未输入）
 - **伪装访问的目标 URL**：`https://www.bing.com`
 - **伪装域名（自签名证书）**：`www.bing.com`
-- **ACME 邮箱**：随机生成的邮箱（如 `xxxxxxxx@gmail.com`，如果选择 ACME HTTP 验证）
+- **ACME 邮箱**：选择 ACME HTTP 验证时必填，请填写真实邮箱（用于证书申请通知）
 
 配置文件位于 `/etc/hysteria/config.yaml`，您可以手动编辑以进行高级配置。
 
