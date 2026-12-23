@@ -1,5 +1,6 @@
-
 #!/bin/bash
+set -o pipefail
+if [ "$(id -u)" -ne 0 ]; then echo "错误: 请以 root 用户运行此脚本。" >&2; exit 1; fi
 
 # 输出颜色定义
 RED='\033[0;31m'
@@ -13,11 +14,11 @@ echo "---------------------------------------"
 # --- 依赖包安装 ---
 echo -e "${YELLOW}正在安装必要的软件包...${NC}" >&2
 apk update >/dev/null
-REQUIRED_PKGS="wget curl git openssl openrc lsof coreutils" 
+REQUIRED_PKGS="bash wget curl openssl openrc lsof coreutils" 
 for pkg in $REQUIRED_PKGS; do
-    if ! apk info -e $pkg &>/dev/null; then
+    if ! apk info -e "$pkg" &>/dev/null; then
         echo "正在安装 $pkg..." >&2
-        if ! apk add $pkg > /dev/null; then 
+        if ! apk add --no-cache "$pkg" > /dev/null; then 
             echo -e "${RED}错误: 安装 $pkg 失败。请手动安装后重试。${NC}" >&2
             exit 1
         fi
@@ -31,6 +32,7 @@ echo -e "${GREEN}依赖包安装成功。${NC}" >&2
 
 # 生成符合RFC 4122标准的UUIDv4函数
 generate_uuid() {
+    if [ -r /proc/sys/kernel/random/uuid ]; then cat /proc/sys/kernel/random/uuid; return; fi
     local bytes=$(od -x -N 16 /dev/urandom | head -1 | awk '{OFS=""; $1=""; print}')
     local byte7=${bytes:12:4}
     byte7=$((0x${byte7} & 0x0fff | 0x4000))
@@ -54,7 +56,7 @@ get_server_address() {
     echo "正在检测服务器公网 IP 地址..." >&2 
     # 首先尝试获取IPv6地址
     echo "尝试获取 IPv6 地址..." >&2 
-    ipv6_ip=$(curl -s -m 5 -6 ifconfig.me || curl -s -m 5 -6 ip.sb || curl -s -m 5 -6 api64.ipify.org)
+    ipv6_ip=$(curl -fs -m 5 -6 ifconfig.me || curl -fs -m 5 -6 ip.sb || curl -fs -m 5 -6 api64.ipify.org)
     if [ -n "$ipv6_ip" ] && [[ "$ipv6_ip" == *":"* ]]; then # 检查是否是有效的IPv6地址
         echo -e "${GREEN}检测到 IPv6 地址: $ipv6_ip (将优先使用)${NC}" >&2 
         echo "[$ipv6_ip]" # 这是实际返回给调用者的值，输出到标准输出流
@@ -65,7 +67,7 @@ get_server_address() {
 
     # 如果未找到IPv6或获取失败，则尝试获取IPv4地址
     echo "尝试获取 IPv4 地址..." >&2
-    ipv4_ip=$(curl -s -m 5 -4 ifconfig.me || curl -s -m 5 -4 ip.sb || curl -s -m 5 -4 api.ipify.org)
+    ipv4_ip=$(curl -fs -m 5 -4 ifconfig.me || curl -fs -m 5 -4 ip.sb || curl -fs -m 5 -4 api.ipify.org)
     if [ -n "$ipv4_ip" ] && [[ "$ipv4_ip" != *":"* ]]; then # 检查是否是有效的IPv4地址
         echo -e "${GREEN}检测到 IPv4 地址: $ipv4_ip${NC}" >&2
         echo "$ipv4_ip"
@@ -79,10 +81,20 @@ get_server_address() {
 }
 
 
+# --- 已有安装检测 ---
+if [ -f /etc/hysteria/config.yaml ]; then
+    echo -e "${YELLOW}检测到已有安装 (/etc/hysteria/config.yaml 已存在)。${NC}" >&2
+    read -p "是否覆盖现有配置重新安装? [y/N]: " OVERWRITE_CONFIRM
+    case "$OVERWRITE_CONFIRM" in
+        y|Y) echo "将覆盖现有配置。" >&2 ;;
+        *) echo "已取消安装。" >&2; exit 0 ;;
+    esac
+fi
+
 # --- 用户输入 ---
 DEFAULT_MASQUERADE_URL="https://www.bing.com" # 默认伪装网址
 DEFAULT_PORT="34567"
-DEFAULT_ACME_EMAIL="$(generate_random_lowercase_string)@gmail.com" # 默认ACME邮箱
+DEFAULT_ACME_EMAIL="" # 不使用默认邮箱，ACME 模式必须由用户填写真实邮箱
 
 echo "" >&2
 echo -e "${YELLOW}请选择 TLS 验证方式:${NC}" >&2
@@ -121,6 +133,7 @@ case $TLS_TYPE in
                 echo -e "${RED}错误: 自签名证书生成失败，请检查 openssl 配置！${NC}" >&2
                 exit 1
             fi
+            chmod 600 "$KEY_PATH"
             echo -e "${GREEN}自签名证书已生成: $CERT_PATH, $KEY_PATH${NC}" >&2
         else # 用户提供了证书路径
             read -p "请输入私钥 (.key) 文件绝对路径: " USER_KEY_PATH
@@ -154,8 +167,8 @@ case $TLS_TYPE in
         echo -e "${YELLOW}--- ACME HTTP 验证模式 ---${NC}" >&2
         read -p "请输入您的域名 (例如: example.com): " DOMAIN
         if [ -z "$DOMAIN" ]; then echo -e "${RED}域名不能为空！${NC}" >&2; exit 1; fi
-        read -p "请输入用于 ACME 证书申请的邮箱 (回车默认 $DEFAULT_ACME_EMAIL): " INPUT_ACME_EMAIL
-        ACME_EMAIL=${INPUT_ACME_EMAIL:-$DEFAULT_ACME_EMAIL} # 如果用户未输入，则使用默认ACME邮箱
+        read -p "请输入用于 ACME 证书申请的邮箱 (必填): " INPUT_ACME_EMAIL
+        ACME_EMAIL="$INPUT_ACME_EMAIL" # 必须由用户填写，为空将在下方报错退出
         if [ -z "$ACME_EMAIL" ]; then echo -e "${RED}邮箱不能为空！${NC}" >&2; exit 1; fi # 再次检查，防止默认值生成失败
         SNI=$DOMAIN # ACME模式下，SNI与域名相同
 
@@ -178,6 +191,10 @@ esac
 
 read -p "请输入 Hysteria 端口 (默认 $DEFAULT_PORT): " PORT
 PORT=${PORT:-$DEFAULT_PORT} # 如果用户未输入，则使用默认端口
+if ! echo "$PORT" | grep -Eq '^[0-9]+$' || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+    echo -e "${RED}错误: 端口必须是 1-65535 的数字。${NC}" >&2
+    exit 1
+fi
 
 read -p "请输入 Hysteria 密码 (回车则使用随机UUID): " PASSWORD
 if [ -z "$PASSWORD" ]; then
@@ -188,7 +205,11 @@ fi
 read -p "请输入伪装访问的目标URL (默认 $DEFAULT_MASQUERADE_URL): " MASQUERADE_URL
 MASQUERADE_URL=${MASQUERADE_URL:-$DEFAULT_MASQUERADE_URL} # 如果用户未输入，则使用默认伪装URL
 
-SERVER_PUBLIC_ADDRESS=$(get_server_address) # 获取服务器公网IP (优先IPv6)
+SERVER_PUBLIC_ADDRESS=$(get_server_address) || exit 1 # 获取服务器公网IP (优先IPv6)，失败则退出
+if [ -z "$SERVER_PUBLIC_ADDRESS" ]; then
+    echo -e "${RED}错误: 未能获取服务器公网 IP 地址。${NC}" >&2
+    exit 1
+fi
 
 mkdir -p /etc/hysteria # 创建Hysteria配置目录
 
@@ -230,11 +251,11 @@ cat > /etc/hysteria/config.yaml << EOF
 listen: :$PORT # 监听地址和端口
 auth:
   type: password
-  password: $PASSWORD # 认证方式及密码
+  password: "$PASSWORD" # 认证方式及密码
 masquerade:
   type: proxy
   proxy:
-    url: $MASQUERADE_URL # 伪装配置
+    url: "$MASQUERADE_URL" # 伪装配置
     rewriteHost: true # 是否重写Host头，通常为true
 EOF
 
@@ -243,8 +264,8 @@ case $TLS_TYPE in
     1) # 自定义证书
         cat >> /etc/hysteria/config.yaml << EOF
 tls:
-  cert: $CERT_PATH # 证书路径
-  key: $KEY_PATH   # 私钥路径
+  cert: "$CERT_PATH" # 证书路径
+  key: "$KEY_PATH"   # 私钥路径
 EOF
         LINK_SNI="$SNI" # 订阅链接中的SNI
         LINK_ADDRESS="$SERVER_PUBLIC_ADDRESS" # 订阅链接中的服务器地址
@@ -255,13 +276,14 @@ EOF
         cat >> /etc/hysteria/config.yaml << EOF
 acme:
   domains:
-    - $DOMAIN # 申请证书的域名
-  email: $ACME_EMAIL # 申请证书的邮箱
+    - "$DOMAIN" # 申请证书的域名
+  email: "$ACME_EMAIL" # 申请证书的邮箱
   # Hysteria将自动在80端口处理HTTP-01质询
 EOF
         LINK_SNI="$DOMAIN"; LINK_ADDRESS="$DOMAIN"; LINK_INSECURE=0 # ACME证书是受信任的
         ;;
 esac
+chmod 600 /etc/hysteria/config.yaml
 echo -e "${GREEN}配置文件生成完毕。${NC}" >&2
 
 # --- 创建 OpenRC 服务文件 ---
@@ -326,9 +348,23 @@ else
     echo "  输出日志: tail -n 20 /var/log/hysteria.log"
     echo "  错误日志: tail -n 20 /var/log/hysteria.error.log"
     echo "  配置文件: cat /etc/hysteria/config.yaml"
+    exit 1
 fi
 
-SUBSCRIPTION_LINK="hysteria2://${PASSWORD}@${LINK_ADDRESS}:${PORT}/?sni=${LINK_SNI}&alpn=h3&insecure=${LINK_INSECURE}#Hysteria-${SNI}" # 生成订阅链接
+# 对密码做 URL 编码，避免特殊字符破坏订阅链接
+url_encode() {
+    local string="$1" encoded="" i c hex
+    for (( i=0; i<${#string}; i++ )); do
+        c="${string:i:1}"
+        case "$c" in
+            [a-zA-Z0-9.~_-]) encoded+="$c" ;;
+            *) printf -v hex '%%%02X' "'$c"; encoded+="$hex" ;;
+        esac
+    done
+    printf '%s' "$encoded"
+}
+ENCODED_PASSWORD=$(url_encode "$PASSWORD")
+SUBSCRIPTION_LINK="hysteria2://${ENCODED_PASSWORD}@${LINK_ADDRESS}:${PORT}/?sni=${LINK_SNI}&alpn=h3&insecure=${LINK_INSECURE}#Hysteria-${SNI}" # 生成订阅链接
 
 echo "" # 输出空行，用于格式化
 echo "------------------------------------------------------------------------"
